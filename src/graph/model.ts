@@ -5,6 +5,8 @@ export interface GraphNode {
   id: string;
   label: string;
   sublabel?: string;
+  /** Icon rendered in place of the title (namespace-specific extension). */
+  titleIcon?: string;
   ns: string;
   kind: "schema" | "data" | "query";
   isRoot?: boolean;
@@ -93,6 +95,25 @@ const LAYER_GAP_X = 220;
 const LAYER_GAP_Y = 92;
 const NODE_RADIUS = 36;
 
+/**
+ * Namespace-specific node title extensions. Only the namespaces registered
+ * here replace their title label; every other node keeps its `$ns` title.
+ */
+const NODE_TITLE_EXTENSIONS: Record<
+  string,
+  (data: Record<string, unknown>) => string | undefined
+> = {
+  CountryCode: (data) => {
+    const flag = data.flag;
+    return typeof flag === "string" && flag.trim() ? flag.trim() : undefined;
+  },
+};
+
+function titleIconFor(node: DataNodeDTO): string | undefined {
+  const extension = NODE_TITLE_EXTENSIONS[node.$ns];
+  return extension ? extension(node.data ?? {}) : undefined;
+}
+
 export interface QueryInfo {
   ns: string;
   expression: QueryExpressionDTO;
@@ -176,6 +197,7 @@ export function buildDataGraph(nodes: DataNodeDTO[], query?: QueryInfo): Graph {
         id: idOf(n),
         label: n.$ns,
         sublabel: String(n.$id),
+        titleIcon: titleIconFor(n),
         ns: n.$ns,
         kind: "data",
         isRoot: n.$fromQuery,

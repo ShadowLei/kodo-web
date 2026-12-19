@@ -10,6 +10,7 @@ import {
   type QueryExpression,
 } from "kodo-core";
 
+import { COUNTRY_CODE_NS, CountryCodeProvider } from "./countryCodeProvider";
 import type { IKodoServer } from "./IKodoServer";
 import type {
   DataModelDTO,
@@ -268,6 +269,7 @@ export class MockKodoServer implements IKodoServer {
 
     kodo.registerTranslator(translator);
     kodo.registerProvider("*", provider);
+    kodo.registerProvider(COUNTRY_CODE_NS, new CountryCodeProvider());
 
     const webConsole = new WebConsoleNotifier();
     // kodo-core 0.2.0 separated rule evaluation/notification from Kodo:
@@ -299,6 +301,7 @@ function orderNetwork(): NetworkDef {
           { name: "id", type: "string" },
           { name: "logid", type: "string" },
           { name: "operator", type: "string" },
+          { name: "countryCode", type: "string" },
         ],
       },
       {
@@ -327,12 +330,44 @@ function orderNetwork(): NetworkDef {
           { name: "name", type: "string" },
         ],
       },
+      {
+        name: "CountryCode",
+        fields: [
+          { name: "code", type: "string" },
+          { name: "name", type: "string" },
+          { name: "alpha3Code", type: "string" },
+          { name: "capital", type: "string" },
+          { name: "region", type: "string" },
+          { name: "subregion", type: "string" },
+          { name: "population", type: "number" },
+          { name: "languages", type: "string[]" },
+          { name: "currency", type: "string" },
+          { name: "callingCode", type: "string" },
+          { name: "flag", type: "string" },
+        ],
+      },
     ],
     rows: [
-      { ns: "Order", data: { id: "o1", logid: "111" } },
-      { ns: "Order", data: { id: "o2", logid: "shadow" } },
-      { ns: "Order", data: { id: "o3", logid: "P12345", operator: "Shadow" } },
-      { ns: "Order", data: { id: "o4", logid: "P12345", operator: "Allen" } },
+      { ns: "Order", data: { id: "o1", logid: "111", countryCode: "KW" } },
+      { ns: "Order", data: { id: "o2", logid: "shadow", countryCode: "CN" } },
+      { ns: "Order", data: { id: "o3", logid: "P12345", operator: "Shadow", countryCode: "SE" } },
+      { ns: "Order", data: { id: "o4", logid: "P12345", operator: "Allen", countryCode: "GB" } },
+      { ns: "Order", data: { id: "o5", logid: "P20005", countryCode: "KW" } },
+      { ns: "Order", data: { id: "o6", logid: "P20006", countryCode: "CN" } },
+      { ns: "Order", data: { id: "o7", logid: "P20007", countryCode: "SE" } },
+      { ns: "Order", data: { id: "o8", logid: "P20008", countryCode: "GB" } },
+      { ns: "Order", data: { id: "o9", logid: "P20009", countryCode: "KW" } },
+      { ns: "Order", data: { id: "o10", logid: "P20010", countryCode: "CN" } },
+      { ns: "Order", data: { id: "o11", logid: "P20011", countryCode: "SE" } },
+      { ns: "Order", data: { id: "o12", logid: "P20012", countryCode: "GB" } },
+      { ns: "Order", data: { id: "o13", logid: "P20013", countryCode: "KW" } },
+      { ns: "Order", data: { id: "o14", logid: "P20014", countryCode: "CN" } },
+      { ns: "Order", data: { id: "o15", logid: "P20015", countryCode: "SE" } },
+      { ns: "Order", data: { id: "o16", logid: "P20016", countryCode: "GB" } },
+      { ns: "Order", data: { id: "o17", logid: "P20017", countryCode: "KW" } },
+      { ns: "Order", data: { id: "o18", logid: "P20018", countryCode: "CN" } },
+      { ns: "Order", data: { id: "o19", logid: "P20019", countryCode: "SE" } },
+      { ns: "Order", data: { id: "o20", logid: "P20020", countryCode: "GB" } },
 
       { ns: "Payment", data: { id: "p1-1", orderid: "o1", amount: 500 } },
       { ns: "Payment", data: { id: "p3-1", orderid: "o3", amount: 1300 } },
@@ -350,6 +385,7 @@ function orderNetwork(): NetworkDef {
       { $from: "Order", $to: "Payment", $fromField: "id", $op: "==", $toField: "orderid" },
       { $from: "Order", $to: "OrderOwner", $fromField: "id", $op: "==", $toField: "orderid" },
       { $from: "Payment", $to: "PaymentDetail", $fromField: "id", $op: "==", $toField: "paymentid" },
+      { $from: "Order", $to: "CountryCode", $fromField: "countryCode", $op: "==", $toField: "code" },
     ],
   };
 }

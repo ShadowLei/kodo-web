@@ -7,7 +7,7 @@
  * client later is a one-file change.
  */
 
-export type KodoFieldType = "string" | "number" | "boolean" | "date";
+export type KodoFieldType = "string" | "number" | "boolean" | "date" | "string[]";
 
 /** A single (dynamically provided) field of a data model. */
 export interface DataFieldDTO {
