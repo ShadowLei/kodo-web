@@ -27,6 +27,7 @@ import {
   type RuleDraft,
   type StoredRule,
 } from "@/rules/ruleUtils";
+import { initialRulesForNetwork } from "@/rules/initialRules";
 
 interface QueryModalState {
   networkId: string;
@@ -100,6 +101,13 @@ export default function App() {
   const selectNetwork = useCallback(
     async (id: string) => {
       setActiveNetworkId(id);
+      // Seed a network's initial rules the first time it is selected. Once
+      // initialized (even if the user deletes every rule) it stays as edited.
+      setRulesByNetwork((prev) =>
+        prev[id] === undefined
+          ? { ...prev, [id]: initialRulesForNetwork(id) }
+          : prev,
+      );
       try {
         const net = await server.getNetwork(id);
         setNetworkCache((prev) => new Map(prev).set(id, net));
