@@ -416,11 +416,15 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
 
             // Circle nodes (schema / data): uniform size; a long label may
             // overflow the circle but stays on a single line (no folding).
-            const labelFont = Math.round((node.kind === "schema" ? 13 : 12) * fontScale);
+            // A namespace extension (e.g. CountryCode's flag) replaces the
+            // title text in the same slot.
+            const titleFont = Math.round(
+              (node.titleIcon ? 22 : node.kind === "schema" ? 13 : 12) * fontScale,
+            );
             const subFont = Math.round(10 * fontScale);
             const r = node.radius * nodeScale;
 
-            const lh = labelFont * 1.2;
+            const lh = titleFont * 1.2;
             const slh = subFont * 1.2;
             const gap = 3 * fontScale;
             const totalH = node.sublabel ? lh + gap + slh : lh;
@@ -447,9 +451,14 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
                   shadowOffsetY={isSelected ? 0 : 3}
                 />
                 <Text
-                  text={node.label}
-                  fontSize={labelFont}
-                  fontStyle="bold"
+                  text={node.titleIcon ?? node.label}
+                  fontSize={titleFont}
+                  fontStyle={node.titleIcon ? "normal" : "bold"}
+                  fontFamily={
+                    node.titleIcon
+                      ? '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'
+                      : undefined
+                  }
                   fill={color.text}
                   width={TEXT_BOX}
                   align="center"
