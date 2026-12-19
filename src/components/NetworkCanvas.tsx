@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Stage, Layer, Group, Circle, Text, Arrow, Rect } from "react-konva";
-import type { Graph, GraphNode } from "@/graph/model";
+import type { Graph, GraphEdge, GraphNode } from "@/graph/model";
 import { useContainerSize } from "@/hooks/useContainerSize";
 import {
   LAYOUT_STRATEGIES,
@@ -17,6 +17,11 @@ interface Props {
   /** Called with the final positions after a drag or re-layout. */
   onPositionsCommit?: (positions: PositionMap) => void;
   onNodeClick?: (node: GraphNode) => void;
+}
+
+interface Point {
+  x: number;
+  y: number;
 }
 
 // "Whimsical Fall" inspired palette: warm, soft autumn tones with dark text on
@@ -63,6 +68,246 @@ const TEXT_BOX = 360;
 function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
+
+interface EdgeView {
+  edge: GraphEdge;
+  bidirectional: boolean;
+  isSchema: boolean;
+}
+
+interface CanvasEdgeProps {
+  view: EdgeView;
+  from: Point | undefined;
+  to: Point | undefined;
+  nodeById: Map<string, GraphNode>;
+  nodeScale: number;
+}
+
+/**
+ * Memoized edge renderer. During a drag only the edges attached to the moved
+ * node get new `from` / `to` references, so every other edge skips re-rendering.
+ */
+const CanvasEdge = memo(function CanvasEdge({
+  view,
+  from,
+  to,
+  nodeById,
+  nodeScale,
+}: CanvasEdgeProps) {
+  if (!from || !to) return null;
+
+  const { edge, bidirectional, isSchema } = view;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const r1 = (nodeById.get(edge.from)?.radius ?? 34) * nodeScale;
+  const r2 = (nodeById.get(edge.to)?.radius ?? 34) * nodeScale;
+  const pad1 = bidirectional ? 10 : 0;
+  const pad2 = 10;
+  const start = { x: from.x + ux * (r1 + pad1), y: from.y + uy * (r1 + pad1) };
+  const end = { x: to.x - ux * (r2 + pad2), y: to.y - uy * (r2 + pad2) };
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const edgeColor = isSchema ? COLORS.edge : COLORS.edgeData;
+
+  return (
+    <Group listening={false}>
+      <Arrow
+        points={[start.x, start.y, end.x, end.y]}
+        stroke={edgeColor}
+        strokeWidth={isSchema ? 2 : 1.5}
+        fill={edgeColor}
+        pointerLength={9}
+        pointerWidth={9}
+        pointerAtBeginning={!!bidirectional}
+        pointerAtEnding
+        perfectDrawEnabled={false}
+        listening={false}
+      />
+      {edge.label && (
+        <Text
+          x={mid.x}
+          y={mid.y - 8}
+          text={edge.label}
+          fontSize={11}
+          fontStyle="italic"
+          fill={COLORS.edgeLabel}
+          align="center"
+          listening={false}
+        />
+      )}
+    </Group>
+  );
+});
+
+interface CanvasNodeProps {
+  node: GraphNode;
+  x: number;
+  y: number;
+  isSelected: boolean;
+  nodeScale: number;
+  fontScale: number;
+  onDragMove: (id: string, x: number, y: number) => void;
+  onDragEnd: (id: string, x: number, y: number) => void;
+  onClick: (node: GraphNode) => void;
+}
+
+/**
+ * Memoized node renderer. Canvas pan / zoom changes only the Stage transform,
+ * and dragging one node only changes that node's position, so unaffected nodes
+ * skip re-rendering entirely.
+ *
+ * Drop shadows are intentionally only used for the selected node: blurred
+ * Canvas2D shadows on every node made each full redraw (pan / drag / zoom)
+ * several times slower with a few dozen nodes.
+ */
+const CanvasNode = memo(function CanvasNode({
+  node,
+  x,
+  y,
+  isSelected,
+  nodeScale,
+  fontScale,
+  onDragMove,
+  onDragEnd,
+  onClick,
+}: CanvasNodeProps) {
+  const color = node.kind === "query" ? COLORS.query : nsColor(node.ns);
+  const handleDragMove = (e: any) => onDragMove(node.id, e.target.x(), e.target.y());
+  const handleDragEnd = (e: any) => onDragEnd(node.id, e.target.x(), e.target.y());
+  const handleClick = () => onClick(node);
+
+  // QueryNode: rounded rectangle with ns (title) + expression (main
+  // key), vertically centered, never folded/truncated.
+  if (node.kind === "query") {
+    const expr = node.sublabel ?? "";
+    const fs1 = 12 * fontScale;
+    const fs2 = 9 * fontScale;
+    const lh1 = fs1 * 1.2;
+    const lh2 = fs2 * 1.2;
+    const gap = 4;
+    const qw = clamp(
+      Math.max(estimateTextWidth(node.label, fs1), estimateTextWidth(expr, fs2)) + 24,
+      110,
+      420,
+    );
+    const qh = lh1 + gap + lh2 + 16;
+    const top = -qh / 2 + 8;
+    return (
+      <Group
+        x={x}
+        y={y}
+        draggable
+        onDragMove={handleDragMove}
+        onDragEnd={handleDragEnd}
+        onClick={handleClick}
+        onTap={handleClick}
+      >
+        <Rect
+          x={-qw / 2}
+          y={-qh / 2}
+          width={qw}
+          height={qh}
+          cornerRadius={10}
+          fill={color.fill}
+          stroke={isSelected ? COLORS.selected : COLORS.nodeStroke}
+          strokeWidth={isSelected ? 3 : 1.5}
+          shadowColor={isSelected ? COLORS.selected : undefined}
+          shadowBlur={isSelected ? 16 : 0}
+          shadowOffsetY={0}
+          shadowForStrokeEnabled={false}
+          perfectDrawEnabled={false}
+        />
+        <Text
+          text={node.label}
+          fontSize={fs1}
+          fontStyle="bold"
+          fill={color.text}
+          width={qw - 12}
+          align="center"
+          x={-qw / 2 + 6}
+          y={top}
+        />
+        <Text
+          text={expr}
+          fontSize={fs2}
+          fill={COLORS.query.sub}
+          width={qw - 12}
+          align="center"
+          x={-qw / 2 + 6}
+          y={top + lh1 + gap}
+        />
+      </Group>
+    );
+  }
+
+  // Circle nodes (schema / data): uniform size; a long label may
+  // overflow the circle but stays on a single line (no folding).
+  // A namespace extension (e.g. CountryCode's flag) replaces the
+  // title text in the same slot.
+  const titleFont = Math.round(
+    (node.titleIcon ? 22 : node.kind === "schema" ? 13 : 12) * fontScale,
+  );
+  const subFont = Math.round(10 * fontScale);
+  const r = node.radius * nodeScale;
+
+  const lh = titleFont * 1.2;
+  const slh = subFont * 1.2;
+  const gap = 3 * fontScale;
+  const totalH = node.sublabel ? lh + gap + slh : lh;
+  const startY = -totalH / 2;
+
+  return (
+    <Group
+      x={x}
+      y={y}
+      draggable
+      onDragMove={handleDragMove}
+      onDragEnd={handleDragEnd}
+      onClick={handleClick}
+      onTap={handleClick}
+    >
+      <Circle
+        radius={r}
+        fill={color.fill}
+        stroke={isSelected ? COLORS.selected : COLORS.nodeStroke}
+        strokeWidth={isSelected ? 4 : 2}
+        shadowColor={isSelected ? COLORS.selected : undefined}
+        shadowBlur={isSelected ? 16 : 0}
+        shadowOffsetY={0}
+        shadowForStrokeEnabled={false}
+        perfectDrawEnabled={false}
+      />
+      <Text
+        text={node.titleIcon ?? node.label}
+        fontSize={titleFont}
+        fontStyle={node.titleIcon ? "normal" : "bold"}
+        fontFamily={
+          node.titleIcon
+            ? '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'
+            : undefined
+        }
+        fill={color.text}
+        width={TEXT_BOX}
+        align="center"
+        x={-TEXT_BOX / 2}
+        y={startY}
+      />
+      {node.sublabel && (
+        <Text
+          text={node.sublabel}
+          fontSize={subFont}
+          fill={color.text}
+          width={TEXT_BOX}
+          align="center"
+          x={-TEXT_BOX / 2}
+          y={startY + lh + gap}
+        />
+      )}
+    </Group>
+  );
+});
 
 export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNodeClick }: Props) {
   const { ref, width, height } = useContainerSize<HTMLDivElement>();
@@ -183,21 +428,30 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
     panRef.current = null;
   };
 
-  const handleDragMove = (e: any, id: string) => {
-    setPositions((prev) => ({
-      ...prev,
-      [id]: { x: e.target.x(), y: e.target.y() },
-    }));
-  };
+  const handleNodeDragMove = useCallback((id: string, x: number, y: number) => {
+    setPositions((prev) => ({ ...prev, [id]: { x, y } }));
+  }, []);
 
-  const handleDragEnd = (e: any, id: string) => {
-    const next = {
-      ...positionsRef.current,
-      [id]: { x: e.target.x(), y: e.target.y() },
-    };
-    setPositions(next);
-    onPositionsCommit?.(next);
-  };
+  const handleNodeDragEnd = useCallback(
+    (id: string, x: number, y: number) => {
+      const next = {
+        ...positionsRef.current,
+        [id]: { x, y },
+      };
+      positionsRef.current = next;
+      setPositions(next);
+      onPositionsCommit?.(next);
+    },
+    [onPositionsCommit],
+  );
+
+  const handleNodeClick = useCallback(
+    (node: GraphNode) => {
+      setSelectedId(node.id);
+      onNodeClick?.(node);
+    },
+    [onNodeClick],
+  );
 
   // Re-run the selected layout and animate nodes to their new positions.
   const relayout = useCallback(() => {
@@ -238,45 +492,32 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
     animRef.current = requestAnimationFrame(step);
   }, [graph, positions, strategy, scale, offset, width, height, fitTo, onPositionsCommit]);
 
-  // Compute edge endpoints, shortened to the node boundary.
-  const edgeSegments = useMemo(() => {
-    const edgeKeys = new Set(graph.edges.map((e) => `${e.from}->${e.to}`));
-    // A recursive lookup can record both A->B and B->A. Draw that pair once,
-    // with arrowheads on both ends, instead of two lines on top of each other.
-    const visible = graph.edges.filter((edge) => {
-      if (edge.bidirectional) return true;
-      const hasReverse = edge.from !== edge.to && edgeKeys.has(`${edge.to}->${edge.from}`);
-      return !hasReverse || edge.from < edge.to;
-    });
-    return visible.map((edge) => {
-      const from = positions[edge.from];
-      const to = positions[edge.to];
-      if (!from || !to) return null;
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      const dist = Math.hypot(dx, dy) || 1;
-      const ux = dx / dist;
-      const uy = dy / dist;
-      const fromNode = graph.nodes.find((n) => n.id === edge.from);
-      const toNode = graph.nodes.find((n) => n.id === edge.to);
-      const r1 = (fromNode?.radius ?? 34) * nodeScale;
-      const r2 = (toNode?.radius ?? 34) * nodeScale;
-      const bidirectional =
-        !!edge.bidirectional || (edge.from !== edge.to && edgeKeys.has(`${edge.to}->${edge.from}`));
-      const pad1 = bidirectional ? 10 : 0;
-      const pad2 = 10;
-      const start = { x: from.x + ux * (r1 + pad1), y: from.y + uy * (r1 + pad1) };
-      const end = { x: to.x - ux * (r2 + pad2), y: to.y - uy * (r2 + pad2) };
-      const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-      return { edge, start, end, mid, bidirectional };
-    });
-  }, [graph, positions, nodeScale]);
-
   const nodeById = useMemo(() => {
     const m = new Map<string, GraphNode>();
     graph.nodes.forEach((n) => m.set(n.id, n));
     return m;
   }, [graph.nodes]);
+
+  // Dedupe reciprocal edges once per graph change, not on every drag frame.
+  const edgeViews = useMemo<EdgeView[]>(() => {
+    const edgeKeys = new Set(graph.edges.map((e) => `${e.from}->${e.to}`));
+    return graph.edges
+      .filter((edge) => {
+        // A recursive lookup can record both A->B and B->A. Draw that pair
+        // once, with arrowheads on both ends, instead of two lines on top of
+        // each other.
+        if (edge.bidirectional) return true;
+        const hasReverse = edge.from !== edge.to && edgeKeys.has(`${edge.to}->${edge.from}`);
+        return !hasReverse || edge.from < edge.to;
+      })
+      .map((edge) => ({
+        edge,
+        bidirectional:
+          !!edge.bidirectional ||
+          (edge.from !== edge.to && edgeKeys.has(`${edge.to}->${edge.from}`)),
+        isSchema: nodeById.get(edge.from)?.kind === "schema",
+      }));
+  }, [graph.edges, nodeById]);
 
   if (!width || !height) {
     return <div ref={ref} className="canvas-host" />;
@@ -310,173 +551,32 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
             listening
           />
 
-          {edgeSegments.map((seg) => {
-            if (!seg) return null;
-            const isSchema = nodeById.get(seg.edge.from)?.kind === "schema";
-            const edgeColor = isSchema ? COLORS.edge : COLORS.edgeData;
-            return (
-              <Group key={seg.edge.id}>
-                <Arrow
-                  points={[seg.start.x, seg.start.y, seg.end.x, seg.end.y]}
-                  stroke={edgeColor}
-                  strokeWidth={isSchema ? 2 : 1.5}
-                  fill={edgeColor}
-                  pointerLength={9}
-                  pointerWidth={9}
-                  pointerAtBeginning={!!seg.bidirectional}
-                  pointerAtEnding
-                />
-                {seg.edge.label && (
-                  <Text
-                    x={seg.mid.x}
-                    y={seg.mid.y - 8}
-                    text={seg.edge.label}
-                    fontSize={11}
-                    fontStyle="italic"
-                    fill={COLORS.edgeLabel}
-                    align="center"
-                  />
-                )}
-              </Group>
-            );
-          })}
+          {edgeViews.map((view) => (
+            <CanvasEdge
+              key={view.edge.id}
+              view={view}
+              from={positions[view.edge.from]}
+              to={positions[view.edge.to]}
+              nodeById={nodeById}
+              nodeScale={nodeScale}
+            />
+          ))}
 
           {graph.nodes.map((node) => {
             const pos = positions[node.id] ?? { x: node.x, y: node.y };
-            const isSelected = selectedId === node.id;
-            const color = node.kind === "query" ? COLORS.query : nsColor(node.ns);
-
-            const handleClick = () => {
-              setSelectedId(node.id);
-              onNodeClick?.(node);
-            };
-
-            // QueryNode: rounded rectangle with ns (title) + expression (main
-            // key), vertically centered, never folded/truncated.
-            if (node.kind === "query") {
-              const expr = node.sublabel ?? "";
-              const fs1 = 12 * fontScale;
-              const fs2 = 9 * fontScale;
-              const lh1 = fs1 * 1.2;
-              const lh2 = fs2 * 1.2;
-              const gap = 4;
-              const qw = clamp(
-                Math.max(estimateTextWidth(node.label, fs1), estimateTextWidth(expr, fs2)) + 24,
-                110,
-                420,
-              );
-              const qh = lh1 + gap + lh2 + 16;
-              const top = -qh / 2 + 8;
-              return (
-                <Group
-                  key={node.id}
-                  x={pos.x}
-                  y={pos.y}
-                  draggable
-                  onDragMove={(e: any) => handleDragMove(e, node.id)}
-                  onDragEnd={(e: any) => handleDragEnd(e, node.id)}
-                  onClick={handleClick}
-                  onTap={handleClick}
-                >
-                  <Rect
-                    x={-qw / 2}
-                    y={-qh / 2}
-                    width={qw}
-                    height={qh}
-                    cornerRadius={10}
-                    fill={color.fill}
-                    stroke={isSelected ? COLORS.selected : COLORS.nodeStroke}
-                    strokeWidth={isSelected ? 3 : 1.5}
-                    shadowColor={isSelected ? COLORS.selected : "#00000033"}
-                    shadowBlur={isSelected ? 16 : 5}
-                    shadowOffsetY={isSelected ? 0 : 2}
-                  />
-                  <Text
-                    text={node.label}
-                    fontSize={fs1}
-                    fontStyle="bold"
-                    fill={color.text}
-                    width={qw - 12}
-                    align="center"
-                    x={-qw / 2 + 6}
-                    y={top}
-                  />
-                  <Text
-                    text={expr}
-                    fontSize={fs2}
-                    fill={COLORS.query.sub}
-                    width={qw - 12}
-                    align="center"
-                    x={-qw / 2 + 6}
-                    y={top + lh1 + gap}
-                  />
-                </Group>
-              );
-            }
-
-            // Circle nodes (schema / data): uniform size; a long label may
-            // overflow the circle but stays on a single line (no folding).
-            // A namespace extension (e.g. CountryCode's flag) replaces the
-            // title text in the same slot.
-            const titleFont = Math.round(
-              (node.titleIcon ? 22 : node.kind === "schema" ? 13 : 12) * fontScale,
-            );
-            const subFont = Math.round(10 * fontScale);
-            const r = node.radius * nodeScale;
-
-            const lh = titleFont * 1.2;
-            const slh = subFont * 1.2;
-            const gap = 3 * fontScale;
-            const totalH = node.sublabel ? lh + gap + slh : lh;
-            const startY = -totalH / 2;
-
             return (
-              <Group
+              <CanvasNode
                 key={node.id}
+                node={node}
                 x={pos.x}
                 y={pos.y}
-                draggable
-                onDragMove={(e: any) => handleDragMove(e, node.id)}
-                onDragEnd={(e: any) => handleDragEnd(e, node.id)}
-                onClick={handleClick}
-                onTap={handleClick}
-              >
-                <Circle
-                  radius={r}
-                  fill={color.fill}
-                  stroke={isSelected ? COLORS.selected : COLORS.nodeStroke}
-                  strokeWidth={isSelected ? 4 : 2}
-                  shadowColor={isSelected ? COLORS.selected : "#00000044"}
-                  shadowBlur={isSelected ? 16 : 6}
-                  shadowOffsetY={isSelected ? 0 : 3}
-                />
-                <Text
-                  text={node.titleIcon ?? node.label}
-                  fontSize={titleFont}
-                  fontStyle={node.titleIcon ? "normal" : "bold"}
-                  fontFamily={
-                    node.titleIcon
-                      ? '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif'
-                      : undefined
-                  }
-                  fill={color.text}
-                  width={TEXT_BOX}
-                  align="center"
-                  x={-TEXT_BOX / 2}
-                  y={startY}
-                />
-                {node.sublabel && (
-                  <Text
-                    text={node.sublabel}
-                    fontSize={subFont}
-                    fill={color.text}
-                    width={TEXT_BOX}
-                    align="center"
-                    x={-TEXT_BOX / 2}
-                    y={startY + lh + gap}
-                  />
-                )}
-              </Group>
+                isSelected={selectedId === node.id}
+                nodeScale={nodeScale}
+                fontScale={fontScale}
+                onDragMove={handleNodeDragMove}
+                onDragEnd={handleNodeDragEnd}
+                onClick={handleNodeClick}
+              />
             );
           })}
         </Layer>
@@ -506,5 +606,3 @@ export function NetworkCanvas({ graph, savedPositions, onPositionsCommit, onNode
     </div>
   );
 }
-
-
