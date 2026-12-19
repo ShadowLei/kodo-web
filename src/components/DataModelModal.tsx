@@ -53,8 +53,11 @@ function mapOp(op: string): string {
 }
 
 export function DataModelModal({ dataModel, onQuery, onClose }: Props) {
+  // Only fields the data provider can actually query are shown as conditions;
+  // the rest remain visible in the query result detail.
+  const queryFields = dataModel.fields.filter((f) => f.queryable !== false);
   const initial = Object.fromEntries(
-    dataModel.fields.map((f) => [f.name, { op: "==", val: "" } as FieldInput]),
+    queryFields.map((f) => [f.name, { op: "==", val: "" } as FieldInput]),
   );
   const [inputs, setInputs] = useState<Record<string, FieldInput>>(initial);
 
@@ -66,7 +69,7 @@ export function DataModelModal({ dataModel, onQuery, onClose }: Props) {
 
   const handleQuery = () => {
     const expression: QueryExpressionDTO = {};
-    dataModel.fields.forEach((f) => {
+    queryFields.forEach((f) => {
       const { op, val } = inputs[f.name] ?? { op: "==", val: "" };
       if (val.trim() === "" && !isNullOp(op)) return;
       expression[f.name] = { $op: mapOp(op), $val: parseValue(f.type, op, val) };
@@ -98,7 +101,7 @@ export function DataModelModal({ dataModel, onQuery, onClose }: Props) {
               </tr>
             </thead>
             <tbody>
-              {dataModel.fields.map((f) => {
+              {queryFields.map((f) => {
                 const cur = inputs[f.name] ?? { op: "==", val: "" };
                 const isNull = isNullOp(cur.op);
                 return (
