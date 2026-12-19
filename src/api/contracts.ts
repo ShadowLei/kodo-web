@@ -13,6 +13,12 @@ export type KodoFieldType = "string" | "number" | "boolean" | "date" | "string[]
 export interface DataFieldDTO {
   name: string;
   type: KodoFieldType;
+  /**
+   * Whether the field can be used as a query condition (defaults to true).
+   * Fields whose data provider cannot query them stay in the data model for
+   * display/documentation but are hidden from the query-condition form.
+   */
+  queryable?: boolean;
 }
 
 /** A data model (e.g. `Order`, `Payment`), dynamically provided per business scenario. */
